@@ -12,7 +12,7 @@ process restore_final_results {
     path "restored_final_results.tsv"
 
     script:
-    def unzip_commands = resmap_zips.collect {"unzip -q ${it} -d resmaps"}.join('\n')
+    def unzip_commands = resmap_zips.collect { resmap_zip -> "unzip -q ${resmap_zip} -d resmaps" }.join('\n')
     """
     mkdir -p resmaps
     ${unzip_commands}

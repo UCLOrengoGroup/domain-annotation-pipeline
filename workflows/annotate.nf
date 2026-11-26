@@ -230,8 +230,8 @@ workflow {
         if (!file(params.lookup_file).exists()) {
             error("Foldseek lookup_file not found: ${params.lookup_file}")
         }
-        ch_target_db = Channel.value(file(params.target_db))
-        ch_lookup_file = Channel.value(file(params.lookup_file))
+        ch_target_db = channel.value(file(params.target_db))
+        ch_lookup_file = channel.value(file(params.lookup_file))
     }
 
     // =========================================
@@ -240,7 +240,7 @@ workflow {
 
     // A TSV file (two columns: id <TAB> zip_name) may be specified at runtime with param --uniprot_tsv_file to list ids and zip names.
     if (params.uniprot_tsv_file) {
-        input_mapping_ch = Channel.fromPath(params.uniprot_tsv_file, checkIfExists: true)
+        input_mapping_ch = channel.fromPath(params.uniprot_tsv_file, checkIfExists: true)
     } else {
     // If not, create the ids and zip file channel directly from the zips in --input_zip_dir (mandatory runtime input).
         input_mapping_ch = create_input_from_zip(file(params.input_zip_dir), file(params.create_input_from_zip_script))
@@ -252,7 +252,7 @@ workflow {
         .filter { id, zip_name -> id != '' && zip_name != '' }      // Filter blank id rows
         .unique()                                                   // Remove duplicates
         .toSortedList { a, b -> a[0] <=> b[0] }                     // Sort by id for deterministic order
-        .flatMap { it }                                             // Flatten into a list to stream into the channel
+        .flatMap { items -> items }                             // Flatten into a list to stream into the channel
     // Resultant zip_id_ch is [id, zip_name]
     
     // Apply debug limit if enabled
@@ -285,21 +285,21 @@ workflow {
     }
     // As a branch channel, create a 2-part tuple channel [chunk_id, chunk_file] just for get_uniprot_data
     chunked_tax_ids_ch = chunked_ids_mapping_ch
-        .map { chunk_id, id_file, zip_name ->
+        .map { chunk_id, id_file, _zip_name ->
         tuple(chunk_id, id_file) }
 
     // Get taxonomic data using the new chunked_tax_ids_ch which only has [chunk_id, chunk_file]
     uniprot_data_ch = get_uniprot_data(chunked_tax_ids_ch)
     collected_taxonomy_ch = uniprot_data_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile(
             name: 'all_taxonomy.tsv',
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
     
     // Determine which ZIP archive downstream should use.
     // If cif_mode is enabled, first convert the input CIF.GZ ZIP to a PDB ZIP. If not continue with PDB ZIP file.
@@ -318,7 +318,7 @@ workflow {
     // For experimental models, run renumber_pdb_file first on the 3-part tuple chunked data channel, then filter_pdb_from_zip.
     if (params.experimental == true) {
         renumber_file_ch = renumber_pdb_file(chunked_ids_mapping_ch,file("${baseDir}/../docker/script/renumber_pdb.py"))
-        filter_input_ch = renumber_file_ch.normalised.map {chunk_id, id_file, normalised_zip, resmaps_zip ->
+        filter_input_ch = renumber_file_ch.normalised.map {chunk_id, id_file, normalised_zip, _resmaps_zip ->
         tuple(chunk_id, id_file, normalised_zip)}
         filtered_pdb_ch = filter_pdb_from_zip(filter_input_ch, params.min_chain_residues, params.max_chain_residues, file(params.filter_pdb_zip_script))}
     // For predicted models, run filter_pdb_from_zip on the 3-part tuple chunked data channel (creates filtered lists).
@@ -328,14 +328,14 @@ workflow {
     // forward so segmentation chunks can be ordered from shortest to longest.
     filtered_pdb_ch.metadata
         .toSortedList { it -> it[0] }
-        .flatMap { it }
+        .flatMap { items -> items }
         .collectFile(
             name: 'pdb_filter_metadata.tsv',
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: "${params.results_dir}/intermediate"
-        ) { it[1] }
+        ) { entry -> entry[1] }
     
     // =========================================
     // PHASE 2: Domain Prediction
@@ -345,7 +345,7 @@ workflow {
     // Metadata columns 0, 2 and 7 are pdb_id, status and residue_count;
     // for example, an accepted row is emitted as: A0A000\tinput.zip\t394
     filtered_three_part_ch = filtered_pdb_ch.metadata
-        .flatMap { chunk_id, metadata_file, zip_name ->
+        .flatMap { _chunk_id, metadata_file, zip_name ->
             metadata_file.text
                 .readLines()
                 .drop(1)
@@ -369,7 +369,7 @@ workflow {
     // For experimental models replace the original ZIP with the path to each normalised_X.zip file.
     if (params.experimental == true) {
         normalised_zip_ch = renumber_file_ch.normalised_zip
-            .map { chunk_id, zip_file ->         // accept chunk_id, zip_file (full path) from the tuple
+            .map { _chunk_id, zip_file ->         // accept chunk_id, zip_file (full path) from the tuple
                 tuple(zip_file.name, zip_file)   // only keep the zip_file name and zip_file path (drop chunk_id)
             }
         heavy_mapping_ch = heavy_chunks.chunk_mapping // define a channel from the chunk_mapping.tsv file
@@ -379,7 +379,7 @@ workflow {
             }
         heavy_chunk_ch = heavy_mapping_ch
             .combine(normalised_zip_ch, by: 0) // join the two channels above on zip name
-            .map { zip_name, chunk_id, chunk_file, max_residues, zip_file -> // input is now a 5-part tuple (zip_file from normailised_zip_ch)
+            .map { _zip_name, chunk_id, chunk_file, max_residues, zip_file -> // input is now a 5-part tuple (zip_file from normailised_zip_ch)
                 tuple(chunk_id, chunk_file, zip_file, max_residues) // keep only these 4 for the heavy_chunk_ch
             }
     } 
@@ -399,7 +399,7 @@ workflow {
     consensus_input_ch = merizo_unidoc_ch.merizo
         .join(merizo_unidoc_ch.unidoc)
         .join(chainsaw_seg_ch.chainsaw)
-        .join(heavy_chunk_ch.map { cid, id_file, zip, max_residues -> tuple(cid, zip.name) })
+        .join(heavy_chunk_ch.map { cid, _id_file, zip, _max_residues -> tuple(cid, zip.name) })
 
     consensus_ch = run_ted_consensus(consensus_input_ch)
 
@@ -410,41 +410,41 @@ workflow {
     // collect the results for chainsaw, merizo and unidoc output - now added sorting to each to help cache performance.
     collected_chainsaw_ch = chainsaw_seg_ch.chainsaw
         .toSortedList { it -> it[0] }
-        .flatMap { it }
+        .flatMap { items -> items }
         .collectFile(
             name: 'domain_assignments.chainsaw.tsv',
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
 
     collected_merizo_ch = merizo_unidoc_ch.merizo
         .toSortedList { it -> it[0] }
-        .flatMap { it }
+        .flatMap { items -> items }
         .collectFile(
             name: 'domain_assignments.merizo.tsv',
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
 
     collected_unidoc_ch = merizo_unidoc_ch.unidoc
         .toSortedList { it -> it[0] }
-        .flatMap { it }
+        .flatMap { items -> items }
         .collectFile(
             name: 'domain_assignments.unidoc.tsv',
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
 
     // collect the results for the consensus output - note: this channel drives the rest of the workflow.
     // TODO: current behaviour (storeDir) writes to a permanent file in results. Enhancement: update to use a cached work directory.
     collected_consensus_ch = consensus_ch.consensus
         .toSortedList { it -> it[0] }
-        .flatMap { it }
+        .flatMap { items -> items }
         .collectFile(
             name: 'domain_assignments.consensus.tsv',
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
 
     // =========================================
     // PHASE 4: Post-Consensus Processing
@@ -457,7 +457,7 @@ workflow {
             tuple(zip_name, chunk_id, consensus_file)
         }
         .combine(normalised_zip_ch, by: 0)
-        .map { zip_name, chunk_id, consensus_file, zip_file ->
+        .map { _zip_name, chunk_id, consensus_file, zip_file ->
             tuple(chunk_id, consensus_file, zip_file)
         }
     } 
@@ -472,7 +472,7 @@ workflow {
     chop_pdb_from_zip(chop_input_ch)
     chopped_pdb_ch = chop_pdb_from_zip.out.chopped_pdbs
     // Output failed chopping files to an errors directory
-    chop_pdb_from_zip.out.empty_error_pdbs.subscribe { id, archiveFile ->
+    chop_pdb_from_zip.out.empty_error_pdbs.subscribe { _id, archiveFile ->
         def errorDir = file("${params.results_dir}/errors")
         errorDir.mkdirs()
         archiveFile.copyTo(errorDir.resolve(archiveFile.name))
@@ -482,19 +482,19 @@ workflow {
     md5_chunks_ch = create_md5(chopped_pdb_ch)
     collected_md5_ch = md5_chunks_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile(
             name: "all_md5.tsv",
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
 
     // For Experimental models only: regenerate the chopped pdbs with the original numbering
     if (params.experimental == true) {
         resmap_mapping_ch = consensus_ch.consensus
-            .map { chunk_id, consensus_file, zip_name ->
+            .map { chunk_id, _consensus_file, zip_name ->
                 def original_chunk_id = zip_name
                     .replace('normalised_', '')
                     .replace('.zip', '') as int
@@ -507,7 +507,7 @@ workflow {
                 tuple(original_chunk_id, chunk_id, chopped_pdb_file)
             }
             .combine(renumber_file_ch.resmaps_zip, by: 0)
-            .map { original_chunk_id, chunk_id, chopped_pdb_file, resmap_zip ->
+            .map { _original_chunk_id, chunk_id, chopped_pdb_file, resmap_zip ->
                 tuple(chunk_id, chopped_pdb_file, resmap_zip)
             }
 
@@ -526,14 +526,14 @@ workflow {
 
     collected_stride_summaries_ch = stride_summaries_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile(
             name: "all_stride_summaries.tsv",
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] } // use file name to collect
+        ) { entry -> entry[1] } // use file name to collect
     
     // Run globularity analysis
     globularity_ch = run_measure_globularity(chopped_pdb_ch)
@@ -541,28 +541,28 @@ workflow {
     // no flatten as only a single file per chunk
     collected_globularity_ch = globularity_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile(
             name: "all_domain_globularity.tsv",
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: params.results_dir,            
-        ) { it[1] } // use file name to collect
+        ) { entry -> entry[1] } // use file name to collect
 
     // Run domain quality
     domain_quality_ch = run_domain_quality(chopped_pdb_ch)
 
     collected_domain_quality_ch = domain_quality_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile(
             name: "all_domain_quality.csv",
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] } // use file name to collect
+        ) { entry -> entry[1] } // use file name to collect
 
     // Run pLDDT analysis on Experimental and Predicted structures
     if (params.experimental == true) {
@@ -575,12 +575,12 @@ workflow {
     }
     collected_plddt_ch = plddt_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile(
             name: "all_plddt.tsv",
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] } // use file name to collect
+        ) { entry -> entry[1] } // use file name to collect
     
     collected_plddt_with_md5_ch = join_plddt_md5(collected_plddt_ch, collected_md5_ch)
 
@@ -604,7 +604,7 @@ workflow {
     fs_m8_ch = foldseek_run_convertalis(fs_search_ch, ch_target_db)
 
     // Parse output - first create a channel from the location of the python and look_up scripts
-    ch_parser_script = Channel.value(file(params.parser_script))
+    ch_parser_script = channel.value(file(params.parser_script))
     //ch_parser_script = Channel.fromPath(params.parser_script, checkIfExists: true)
     
     // Now pass the convertalis .m8 and python script as intputs to the parsing process
@@ -613,14 +613,14 @@ workflow {
     // Finally combine results together with a similar collectFile statement as used above
     foldseek_ch = fs_parsed_ch
         .toSortedList { it -> it[0] }
-        .flatMap{ it }
+        .flatMap { items -> items }
         .collectFile( 
             name: 'foldseek_parsed_results.tsv',
             keepHeader: true,
             skip: 1,
             sort: false,
             storeDir: params.results_dir,
-        ) { it[1] }
+        ) { entry -> entry[1] }
 
     // =========================================
     // PHASE 7: Final Assembly
@@ -629,7 +629,7 @@ workflow {
     // Transform consensus with structure data
 
     // This hard codes combine_results_final.py as the input to the collect_results_final process.
-    transform_consensus_script_ch = Channel.fromPath(
+    transform_consensus_script_ch = channel.fromPath(
         "${workflow.projectDir}/../docker/script/transform_consensus.py",
         checkIfExists: true
     )
@@ -642,14 +642,14 @@ workflow {
     )
 
     // Collect intermediate results
-    intermediate_results_ch = collect_results(
+    _intermediate_results_ch = collect_results(
         collected_chainsaw_ch,
         collected_merizo_ch,
         collected_unidoc_ch,    
     )
 
     // This hard codes combine_results_final.py as the input to the collect_results_final process. 
-    collect_results_script_ch = Channel.fromPath(
+    collect_results_script_ch = channel.fromPath(
         "${workflow.projectDir}/../docker/script/combine_results_final.py", // this becomes input:combine_script
         checkIfExists: true
     )
@@ -683,10 +683,10 @@ workflow {
     // If this is an experimental PDB run - create the restored_final_results listing as a copy of final_results with original residue numbers
     if (params.experimental == true) {
         all_resmaps_ch = renumber_file_ch.resmaps_zip
-            .map { chunk_id, resmap_zip -> resmap_zip }
+            .map { _chunk_id, resmap_zip -> resmap_zip }
             .collect()
 
-        restored_final_results_ch = restore_final_results(final_results_ch, all_resmaps_ch,file("${baseDir}/../docker/script/restore_final_results.py"))
+        _restored_final_results_ch = restore_final_results(final_results_ch, all_resmaps_ch,file("${baseDir}/../docker/script/restore_final_results.py"))
     }
     // Remove duplicate final output file and log the location of final_results.tsv to screen
     final_results_ch
