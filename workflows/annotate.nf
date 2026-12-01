@@ -289,17 +289,22 @@ workflow {
         tuple(chunk_id, id_file) }
 
     // Get taxonomic data using the new chunked_tax_ids_ch which only has [chunk_id, chunk_file]
-    uniprot_data_ch = get_uniprot_data(chunked_tax_ids_ch)
-    collected_taxonomy_ch = uniprot_data_ch
-        .toSortedList { it -> it[0] }
-        .flatMap { items -> items }
-        .collectFile(
-            name: 'all_taxonomy.tsv',
-            keepHeader: true,
-            skip: 1,
-            sort: false,
-            storeDir: params.results_dir,
-        ) { entry -> entry[1] }
+    // If --uniprot_metadata is supplied, skip get_uniprot and use the external all_taxonomy.tsv file.
+    if (params.uniprot_metadata) {
+        collected_taxonomy_ch = channel.fromPath(params.uniprot_metadata,checkIfExists: true)
+    } else {
+        uniprot_data_ch = get_uniprot_data(chunked_tax_ids_ch)
+        collected_taxonomy_ch = uniprot_data_ch
+            .toSortedList { it -> it[0] }
+            .flatMap { items -> items }
+            .collectFile(
+                name: 'all_taxonomy.tsv',
+                keepHeader: true,
+                skip: 1,
+                sort: false,
+                storeDir: params.results_dir,
+            ) { entry -> entry[1] }
+    }
     
     // Determine which ZIP archive downstream should use.
     // If cif_mode is enabled, first convert the input CIF.GZ ZIP to a PDB ZIP. If not continue with PDB ZIP file.
@@ -590,7 +595,7 @@ workflow {
     // Introduce a new channel to create foldseek_batch_ch from chopped_pdb_ch using fs_scale_factor
     foldseek_batch_ch = chopped_pdb_ch
         .map { chunk_id, tar_file ->
-            tuple((chunk_id / params.fs_scale_factor) as int, tar_file)
+            tuple((chunk_id / (params.fs_scale_factor as int)) as int, tar_file)
         } // this part is dividing by the scale factor and then dropping the decimal so <scale factor = 0 for example.
         .groupTuple()
 
