@@ -10,6 +10,10 @@ process run_domain_quality {
 
     script:
     """
+    export OMP_NUM_THREADS=${task.cpus}
+    export MKL_NUM_THREADS=${task.cpus}
+    export OPENBLAS_NUM_THREADS=${task.cpus}
+    
     mkdir -p pdb
     tar -xzf ${chopped_pdb_tar_file} -C pdb
     ${params.domain_quality_script_setup}
