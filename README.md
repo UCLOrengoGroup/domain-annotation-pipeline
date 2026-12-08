@@ -24,7 +24,18 @@ https://docs.docker.com/compose/install/
 Build Docker containers and run
 
 ```bash
+FOLDSEEK_VERSION="$(bash scripts/foldseek-version.sh)"
+export FOLDSEEK_VERSION
 docker compose build
+```
+
+The Foldseek image version is pinned in `conf/dependencies.config`. Re-export
+`FOLDSEEK_VERSION` and rebuild the image after changing that setting.
+The default Compose file builds for the host architecture (including Apple
+Silicon). For the x86-64 CS cluster, build amd64 images, including Foldseek, with:
+
+```bash
+docker compose -f docker-compose.cs.yml build
 ```
 
 ## Running the workflow

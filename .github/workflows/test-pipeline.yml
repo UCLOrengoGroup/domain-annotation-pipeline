@@ -33,6 +33,8 @@ jobs:
       - name: Build docker images for tests (temporary until GHCR default)
         run: |
           docker compose version
+          FOLDSEEK_VERSION="$(bash scripts/foldseek-version.sh)"
+          export FOLDSEEK_VERSION
           docker compose build
 
       - name: Run test

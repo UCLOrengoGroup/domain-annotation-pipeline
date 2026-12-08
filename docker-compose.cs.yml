@@ -14,9 +14,8 @@ services:
       dockerfile: docker/ted-tools/Dockerfile
 
   foldseek:
-    platform: linux/arm64
+    platform: linux/amd64
     build:
-      context: https://github.com/steineggerlab/foldseek.git
-      dockerfile: ./Dockerfile
+      context: docker/foldseek
       args:
-        TARGETARCH: arm64
+        FOLDSEEK_VERSION: ${FOLDSEEK_VERSION}
