@@ -44,6 +44,8 @@ jobs:
       - name: Build docker images for tests (amd64 only)
         run: |
           docker compose version
+          FOLDSEEK_VERSION="$(bash scripts/foldseek-version.sh)"
+          export FOLDSEEK_VERSION
           docker compose build
 
       - name: Tag local images for Nextflow test run
@@ -113,6 +115,7 @@ jobs:
           OWNER_LOWER=$(echo "${GH_OWNER}" | tr '[:upper:]' '[:lower:]')
           BRANCH_TAG=$(echo "${BRANCH_NAME:-unknown}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g')
           services=(cath-af-cli script ted-tools foldseek)
+          FOLDSEEK_VERSION="$(bash scripts/foldseek-version.sh)"
           for service in "${services[@]}"; do
             echo "Building and pushing ${service} for linux/amd64..."
             IMAGE_BASE=ghcr.io/${OWNER_LOWER}/domain-annotation-pipeline-${service}
@@ -122,6 +125,8 @@ jobs:
             if [[ "${service}" == "ted-tools" || "${service}" == "cath-af-cli" ]]; then
               BUILD_CONTEXT="."
               DOCKERFILE_ARGS=(--file docker/${service}/Dockerfile)
+            elif [[ "${service}" == "foldseek" ]]; then
+              DOCKERFILE_ARGS=(--build-arg "FOLDSEEK_VERSION=${FOLDSEEK_VERSION}")
             fi
 
             AMD64_TAG_ARGS=(
