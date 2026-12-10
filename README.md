@@ -316,3 +316,30 @@ export NXF_SINGULARITY_CACHEDIR=/path/to/shared/singularity_cache
 ```
 
 The `cs_cluster` profile (see below) honours this variable, falling back to `$HOME/.apptainer/pull` when it is unset. (The old `--singularity_image_dir` flag is no longer wired up — set the cache via the environment variable instead.)
+
+### TED segmentation throughput
+
+Use a pipeline TED container built with ted-tools v0.2.0. If using cached Singularity images, select a fresh pipeline container tag with `--container_tag_name`.
+
+| Nextflow parameter | Effect |
+| --- | --- |
+| `--ted_merizo_batch true` | Use batched Merizo with the CPUs allocated to `run_ted_merizo_unidoc` as workers. |
+| `--ted_chainsaw_batch true` | Use batched Chainsaw with the CPUs allocated to `run_ted_chainsaw` as workers. On CUDA this enables exact-length batching and TF32. |
+| `--ted_parallel_workers true` | Use the allocated CPUs for UniDoc workers and enable Chainsaw workers independently of its batch switch. |
+
+All three switches default to false. Batching requires at least two CPUs for the corresponding task. For example, add the following to a config passed with `-c` alongside your usual profile.
+
+```groovy
+params {
+    ted_merizo_batch = true
+    ted_chainsaw_batch = true
+    ted_parallel_workers = true
+}
+
+process {
+    withName: run_ted_merizo_unidoc { cpus = 4 }
+    withName: run_ted_chainsaw { cpus = 4 }
+}
+```
+
+Merizo and UniDoc share one task and run in sequence, so they reuse the same CPU allocation. The `orengo` profile requests a GPU for segmentation chunks whose longest chain has at least 200 residues. Use `--heavy_chunk_size` to tune how many structures each task can batch, and benchmark a representative mix of chain lengths before increasing chunk sizes or CPU requests for a full run.

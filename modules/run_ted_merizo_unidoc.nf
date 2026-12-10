@@ -12,12 +12,17 @@ process run_ted_merizo_unidoc {
     tuple val(chunk_id), path('output/chopping_unidoc.log'), emit: unidoc_log
 
     script:
+    if (params.ted_merizo_batch && task.cpus < 2) {
+        error 'Merizo batching requires at least 2 CPUs for run_ted_merizo_unidoc (set process.withName:run_ted_merizo_unidoc.cpus).'
+    }
+    def merizoArgs = params.ted_merizo_batch ? "-b -w ${task.cpus}" : ''
+    def unidocArgs = params.ted_parallel_workers && task.cpus > 1 ? "-w ${task.cpus}" : ''
+    def merizoThreads = params.ted_merizo_batch ? 1 : task.cpus
+
     """
-    # Lever 1: cap math-library threads to the cores reserved for this task so PyTorch/BLAS
-    # don't oversubscribe shared CPU nodes (near no-op on GPU nodes, where inference is on the GPU).
-    export OMP_NUM_THREADS=${task.cpus}
-    export MKL_NUM_THREADS=${task.cpus}
-    export OPENBLAS_NUM_THREADS=${task.cpus}
+    export OMP_NUM_THREADS=${merizoThreads}
+    export MKL_NUM_THREADS=${merizoThreads}
+    export OPENBLAS_NUM_THREADS=${merizoThreads}
 
     #-- Extract from zip into filtered_pdbs (batches of 200 to improve efficiency) --
     mkdir -p filtered_pdbs
@@ -29,13 +34,16 @@ process run_ted_merizo_unidoc {
     mkdir -p output
 
     # ---------- Merizo (UniDoc inherits Merizo's chopping) ----------
-    bash scripts/segment.sh -i ./filtered_pdbs -m merizo -o ./output > output/chopping_merizo.log 2>&1
+    bash scripts/segment.sh -i ./filtered_pdbs -m merizo -o ./output ${merizoArgs} \\
+        > output/chopping_merizo.log 2>&1
     if test ! -s output/chopping_merizo.txt; then
         echo "Merizo segmentation failed. Check log at output/chopping_merizo.log"
         exit 1
     fi
 
-    bash scripts/segment.sh -i ./filtered_pdbs -m unidoc -o ./output -c output/chopping_merizo.txt > output/chopping_unidoc.log 2>&1
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \\
+        bash scripts/segment.sh -i ./filtered_pdbs -m unidoc -o ./output -c output/chopping_merizo.txt ${unidocArgs} \\
+        > output/chopping_unidoc.log 2>&1
     if test ! -s output/chopping_unidoc.txt; then
         echo "UniDoc segmentation failed. Check log at output/chopping_unidoc.log"
         exit 1
