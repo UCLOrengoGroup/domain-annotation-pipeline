@@ -10,12 +10,19 @@ process run_ted_chainsaw {
     tuple val(chunk_id), path('output/chopping_chainsaw.log'), emit: chainsaw_log
 
     script:
+    if (params.ted_chainsaw_batch && task.cpus < 2) {
+        error 'Chainsaw batching requires at least 2 CPUs for run_ted_chainsaw (set process.withName:run_ted_chainsaw.cpus).'
+    }
+    def useWorkers = params.ted_chainsaw_batch || (params.ted_parallel_workers && task.cpus > 1)
+    def workerArgs = useWorkers ? "-w ${task.cpus}" : ''
+    def batchArg = params.ted_chainsaw_batch ? '-b' : ''
+    def threads = useWorkers ? 1 : task.cpus
+
     """
-    # Lever 1: cap math-library threads to the cores reserved for this task so PyTorch/BLAS
-    # don't oversubscribe shared CPU nodes (near no-op on GPU nodes, where inference is on the GPU).
-    export OMP_NUM_THREADS=${task.cpus}
-    export MKL_NUM_THREADS=${task.cpus}
-    export OPENBLAS_NUM_THREADS=${task.cpus}
+    # Use one math-library thread per process when running a worker pool.
+    export OMP_NUM_THREADS=${threads}
+    export MKL_NUM_THREADS=${threads}
+    export OPENBLAS_NUM_THREADS=${threads}
 
     #-- Extract from zip into filtered_pdbs (batches of 200 to improve efficiency) --
     mkdir -p filtered_pdbs
@@ -27,7 +34,8 @@ process run_ted_chainsaw {
     mkdir -p output
 
     # ---------- Chainsaw (independent of Merizo/UniDoc) ----------
-    bash scripts/segment.sh -i ./filtered_pdbs -m chainsaw -o ./output > output/chopping_chainsaw.log 2>&1
+    bash scripts/segment.sh -i ./filtered_pdbs -m chainsaw -o ./output ${batchArg} ${workerArgs} \\
+        > output/chopping_chainsaw.log 2>&1
     if test ! -s output/chopping_chainsaw.txt; then
         echo "Chainsaw segmentation failed. Check log at output/chopping_chainsaw.log"
         exit 1
