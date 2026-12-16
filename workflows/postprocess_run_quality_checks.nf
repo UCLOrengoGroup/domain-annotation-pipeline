@@ -73,7 +73,7 @@ workflow {
 
     // get PDB zip
     // chunk into chunk_size
-    chopped_pdb_zip_ch = Channel.value( file("${params.all_chopped_pdbs_zip}") )
+    chopped_pdb_zip_ch = channel.value( file("${params.all_chopped_pdbs_zip}") )
 
     chopped_pdb_zip_ch = chopped_pdb_zip_ch.map { it -> println "Chopped PDB zip: ${it}"; it }
 
